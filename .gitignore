@@ -1,0 +1,37 @@
+# Java and build output
+*.class
+*.jar
+*.war
+*.ear
+target/
+build/
+out/
+bin/
+hs_err_pid*
+
+# Maven
+pom.xml.tag
+pom.xml.releaseBackup
+release.properties
+dependency-reduced-pom.xml
+
+# IDE settings
+.idea/
+*.iml
+*.ipr
+*.iws
+.vscode/
+.classpath
+.project
+.settings/
+.factorypath
+.sts4-cache/
+nbproject/private/
+
+# Logs and local environment
+logs/
+*.log
+*.log.*
+.env
+.env.*
+!.env.example
