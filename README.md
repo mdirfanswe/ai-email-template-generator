@@ -1,24 +1,35 @@
 # AI Email Template Generator
 
-A Java 21 Spring Boot service that generates short, customer-friendly email drafts through an OpenAI-compatible Chat Completions API.
+A Java 21 and Spring Boot backend that takes an email purpose, recipient name, and tone and returns a subject and body. It uses Gemini through an OpenAI-compatible Chat Completions API.
 
-## Setup
+## Build and test
 
-Install JDK 21 and put Java on your `PATH`. The Maven Wrapper downloads Maven and dependencies on first use. Run `./mvnw clean package` on macOS or Linux, or `.\mvnw.cmd clean package` in Windows PowerShell. The tests use a local mock provider and require no credentials.
+Install JDK 21 and put `java` on your `PATH`. From the project root, use the included Maven Wrapper. Allow internet access on the first build so it can download Maven and dependencies.
 
-| Variable | Purpose |
+| Task | Windows PowerShell | macOS or Linux |
+| --- | --- | --- |
+| Run tests | `.\mvnw.cmd test` | `./mvnw test` |
+| Run tests and build the executable JAR | `.\mvnw.cmd clean package` | `./mvnw clean package` |
+
+The JAR is written to `target/ai-email-template-generator-0.0.1-SNAPSHOT.jar`. Automated tests use a loopback mock provider and require no API key.
+
+## Configure Gemini's free tier
+
+Create an API key in Google AI Studio for an unbilled project and confirm that the project is on the Free tier. `gemini-3.1-flash-lite` offers free text input and output within project quotas. Keep the key out of source control and use synthetic recipient names and email details for free-tier tests. [API key setup](https://aistudio.google.com/docs/api-key), [billing status](https://aistudio.google.com/docs/billing#verify-billing), [model pricing](https://aistudio.google.com/docs/models/gemini-3.1-flash-lite#pricing), [Gemini API terms](https://aistudio.google.com/docs/terms).
+
+| Variable | Gemini configuration |
 | --- | --- |
-| `AI_API_KEY` | Provider API key sent as a bearer token |
-| `AI_API_URL` | Full Chat Completions endpoint URL |
-| `AI_MODEL` | Provider model ID with Chat Completions and JSON mode support |
+| `AI_API_KEY` | Your Gemini API key, sent as a bearer token |
+| `AI_API_URL` | `https://generativelanguage.googleapis.com/v1beta/openai/chat/completions` |
+| `AI_MODEL` | `gemini-3.1-flash-lite` |
 
-Set all three variables in the environment that starts the application. `.env.example` lists the Gemini settings for reference. Spring Boot does not load `.env` automatically. Other Chat Completions providers can use the same settings with their own endpoint, key, and model. The client sends `response_format` with `json_object` and a `max_completion_tokens` limit. [Gemini OpenAI compatibility](https://aistudio.google.com/docs/openai), [Google's Chat Completions parameter mapping](https://docs.cloud.google.com/gemini/platform/models/migrate/openai#supported_parameters).
-
-## Run with Gemini's free tier
-
-Create a Gemini API key in Google AI Studio for a project without Cloud Billing attached. Check that the project is on the Free tier. `gemini-3.1-flash-lite` has free text input and output subject to project quotas. Keep the key out of source control and use synthetic recipient names and email details for free-tier tests. [API key setup](https://aistudio.google.com/docs/api-key), [billing status](https://aistudio.google.com/docs/billing#verify-billing), [model pricing](https://aistudio.google.com/docs/models/gemini-3.1-flash-lite#pricing), [Gemini API terms](https://aistudio.google.com/docs/terms).
+The application reads these values from the launch environment. `.env.example` is a reference file. Spring Boot does not load `.env` automatically.
 
 Google lists May 7, 2027 as the shutdown date for `gemini-3.1-flash-lite`. [Model lifecycle](https://aistudio.google.com/docs/deprecations).
+
+## Run locally
+
+After building the JAR, start it with one of the following commands. Both examples bind the unauthenticated endpoint to `127.0.0.1` and prompt for the key without displaying it.
 
 **Windows PowerShell**
 
@@ -46,11 +57,15 @@ try {
 )
 ```
 
-The examples bind the unauthenticated backend to loopback. The key prompt masks input and the backend reads the key from the process environment.
-
 ## Generate an email
 
-`POST http://127.0.0.1:8080/api/v1/emails/generate` accepts `purpose`, `recipient_name`, and `tone` as non-blank strings with limits of 1,000, 100, and 40 characters respectively.
+Send JSON to `POST http://127.0.0.1:8080/api/v1/emails/generate` from a second terminal. All three fields are required and must be nonblank strings.
+
+| Field | Maximum length |
+| --- | ---: |
+| `purpose` | 1,000 characters |
+| `recipient_name` | 100 characters |
+| `tone` | 40 characters |
 
 **Bash**
 
@@ -62,11 +77,14 @@ curl --fail-with-body http://127.0.0.1:8080/api/v1/emails/generate \
 
 **Windows PowerShell**
 
-In a second PowerShell window, send a request to the running backend.
-
 ```powershell
-$body = @{purpose='Confirm we received a return request'; recipient_name='Jordan'; tone='warm'} | ConvertTo-Json -Compress
-Invoke-RestMethod -Method Post -Uri 'http://127.0.0.1:8080/api/v1/emails/generate' -ContentType 'application/json' -Body $body
+$body = @{
+    purpose = 'Confirm we received a return request'
+    recipient_name = 'Jordan'
+    tone = 'warm'
+} | ConvertTo-Json -Compress
+Invoke-RestMethod -Method Post -Uri 'http://127.0.0.1:8080/api/v1/emails/generate' `
+    -ContentType 'application/json' -Body $body
 ```
 
 Example `200 OK` response
@@ -78,10 +96,20 @@ Example `200 OK` response
 }
 ```
 
-Errors use `application/problem+json` with a stable `code`. Invalid input returns `400`. Provider failures and invalid provider responses return `502`, missing or invalid configuration returns `503`, and connect or read timeouts return `504`. For `502 ai_upstream_failure`, check the Gemini key, model access, and project quota in AI Studio. Provider error bodies and credentials stay out of API responses and application logs.
+Errors use `application/problem+json` with a stable `code`.
+
+| Status | Code | Meaning |
+| --- | --- | --- |
+| `400` | `invalid_json`, `invalid_request` | Malformed JSON or invalid request fields |
+| `502` | `ai_upstream_failure` | Provider HTTP or connection failure. Check key validity, model access, and quota |
+| `502` | `ai_invalid_response` | Provider output failed parsing or validation |
+| `503` | `ai_not_configured` | Provider settings are missing or invalid |
+| `504` | `ai_timeout` | Provider connection or read timed out |
 
 ## Architecture and prompt design
 
-`EmailController` validates the request, `EmailService` coordinates generation, `PromptBuilder` creates separate system and user messages, and `AIClient` calls the provider with Spring `RestClient`. The system message specifies a short plain-text email in the requested tone and asks the model to omit unknown details. The user message contains the three inputs as JSON data. JSON mode requests machine-readable output, and `AIClient` independently validates that the generated object has exactly a nonblank, single-line `subject` and a nonblank `body` within length limits. Review generated drafts before sending.
+`EmailController` validates the request DTO. `EmailService` coordinates prompt construction and generation. `PromptBuilder` sets the rules in a system message and serializes the request fields as JSON in a separate user message. The rules ask for a short, customer-friendly draft in the requested tone, using supplied facts and omitting unknown details.
 
-The client uses a 3-second connection timeout and a 20-second read timeout. It requires HTTPS except for loopback providers and does not follow redirects. Application logs record the outcome and duration in milliseconds for each attempted provider call.
+`AIClient` uses Spring `RestClient` to request JSON mode with a completion token limit. It parses the generated message and validates an object containing exactly `subject` and `body`. The subject must be a nonblank single line of at most 120 characters, and the body must be nonblank and at most 1,500 characters. The same client supports other providers that accept bearer authentication, `response_format: json_object`, and `max_completion_tokens`. [Gemini OpenAI compatibility](https://aistudio.google.com/docs/openai), [Chat Completions parameter mapping](https://docs.cloud.google.com/gemini/platform/models/migrate/openai#supported_parameters).
+
+The client uses a 3-second connection timeout and a 20-second read timeout. It requires HTTPS except for loopback providers and rejects redirects. Logs record the outcome and duration in milliseconds. The exception handler returns fixed error messages so provider bodies, credentials, and customer content stay out of error responses and logs.
